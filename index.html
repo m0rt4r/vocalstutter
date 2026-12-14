@@ -1,0 +1,294 @@
+
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vocal Stutter Tool</title>
+
+<style>
+body {
+    background: #101018;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    padding: 25px;
+}
+
+.container {
+    max-width: 550px;
+    margin: auto;
+    background: #1c1c29;
+    padding: 25px;
+    border-radius: 18px;
+}
+
+h1 {
+    color: #a970ff;
+}
+
+input, button {
+    margin: 12px;
+}
+
+button {
+    background: #963fff;
+    color: white;
+    border: none;
+    padding: 13px 25px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 16px;
+}
+
+button:hover {
+    background: #b17aff;
+}
+
+label {
+    display: block;
+    margin-top: 20px;
+}
+
+input[type="range"] {
+    width: 90%;
+}
+
+audio {
+    width: 100%;
+    margin-top: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>🎙️ Vocal Stutter Tool</h1>
+<p>Luo stutter-efektejä omiin vokaaleihisi!</p>
+
+<input type="file" id="file" accept="audio/*">
+
+<label>Stutter-kohdan alku (sekuntia)</label>
+<input type="number" id="start" value="0" min="0" step="0.01">
+
+<label>Stutter-kohdan loppu (sekuntia)</label>
+<input type="number" id="end" value="0.5" min="0" step="0.01">
+
+<label>Toistot: <span id="repeatValue">8</span></label>
+<input type="range" id="repeats" min="2" max="32" value="8">
+
+<label>Nopeus: <span id="speedValue">1</span>x</label>
+<input type="range" id="speed" min="0.5" max="3" step="0.1" value="1">
+
+<br>
+
+<button onclick="createStutter()">🔥 Create Stutter</button>
+
+<audio id="preview" controls></audio>
+
+<br>
+
+<button onclick="downloadWav()">⬇ Download WAV</button>
+
+</div>
+
+<script>
+
+let audioBuffer;
+let outputBuffer;
+
+const fileInput = document.getElementById("file");
+
+document.getElementById("repeats").oninput = function() {
+    document.getElementById("repeatValue").textContent = this.value;
+};
+
+document.getElementById("speed").oninput = function() {
+    document.getElementById("speedValue").textContent = this.value;
+};
+
+fileInput.onchange = async function() {
+
+    const file = this.files[0];
+
+    if (!file) return;
+
+    const context = new AudioContext();
+
+    const data = await file.arrayBuffer();
+
+    audioBuffer = await context.decodeAudioData(data);
+
+    document.getElementById("end").value =
+        Math.min(0.5, audioBuffer.duration).toFixed(2);
+
+    alert("Audio ladattu!");
+};
+
+async function createStutter() {
+
+    if (!audioBuffer) {
+        alert("Lataa ensin audio!");
+        return;
+    }
+
+    const start = Number(document.getElementById("start").value);
+    const end = Number(document.getElementById("end").value);
+    const repeats = Number(document.getElementById("repeats").value);
+    const speed = Number(document.getElementById("speed").value);
+
+    if (start < 0 || end <= start || end > audioBuffer.duration) {
+        alert("Tarkista stutter-kohdan ajat!");
+        return;
+    }
+
+    const sampleRate = audioBuffer.sampleRate;
+
+    const startSample = Math.floor(start * sampleRate);
+    const endSample = Math.floor(end * sampleRate);
+
+    const segmentLength = endSample - startSample;
+    const playedLength = Math.max(1, Math.floor(segmentLength / speed));
+
+    const outputLength =
+        audioBuffer.length - segmentLength + playedLength * repeats;
+
+    const context = new OfflineAudioContext(
+        audioBuffer.numberOfChannels,
+        outputLength,
+        sampleRate
+    );
+
+    const source = context.createBufferSource();
+    source.buffer = audioBuffer;
+
+    const before = context.createBufferSource();
+    const after = context.createBufferSource();
+
+    const output = context.createBuffer(
+        audioBuffer.numberOfChannels,
+        outputLength,
+        sampleRate
+    );
+
+    for (let channel = 0; channel < audioBuffer.numberOfChannels; channel++) {
+
+        const original = audioBuffer.getChannelData(channel);
+        const result = output.getChannelData(channel);
+
+        result.set(original.subarray(0, startSample), 0);
+
+        for (let r = 0; r < repeats; r++) {
+
+            const offset = startSample + r * playedLength;
+
+            for (let i = 0; i < playedLength; i++) {
+
+                const sourceIndex =
+                    startSample + Math.floor(i * speed);
+
+                if (sourceIndex < endSample) {
+                    result[offset + i] = original[sourceIndex];
+                }
+            }
+        }
+
+        const afterStart = startSample + repeats * playedLength;
+
+        result.set(
+            original.subarray(endSample),
+            afterStart
+        );
+    }
+
+    outputBuffer = output;
+
+    const wav = audioBufferToWav(output);
+
+    const blob = new Blob([wav], { type: "audio/wav" });
+
+    document.getElementById("preview").src =
+        URL.createObjectURL(blob);
+
+    alert("Stutter valmis! 🔥");
+}
+
+function audioBufferToWav(buffer) {
+
+    const channels = buffer.numberOfChannels;
+    const sampleRate = buffer.sampleRate;
+    const length = buffer.length;
+
+    const arrayBuffer = new ArrayBuffer(44 + length * channels * 2);
+    const view = new DataView(arrayBuffer);
+
+    function writeString(offset, string) {
+        for (let i = 0; i < string.length; i++) {
+            view.setUint8(offset + i, string.charCodeAt(i));
+        }
+    }
+
+    writeString(0, "RIFF");
+    view.setUint32(4, 36 + length * channels * 2, true);
+    writeString(8, "WAVE");
+    writeString(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * channels * 2, true);
+    view.setUint16(32, channels * 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, "data");
+    view.setUint32(40, length * channels * 2, true);
+
+    let offset = 44;
+
+    for (let i = 0; i < length; i++) {
+        for (let channel = 0; channel < channels; channel++) {
+
+            let sample = buffer.getChannelData(channel)[i];
+
+            sample = Math.max(-1, Math.min(1, sample));
+
+            view.setInt16(
+                offset,
+                sample < 0 ? sample * 32768 : sample * 32767,
+                true
+            );
+
+            offset += 2;
+        }
+    }
+
+    return arrayBuffer;
+}
+
+function downloadWav() {
+
+    if (!outputBuffer) {
+        alert("Luo ensin stutter!");
+        return;
+    }
+
+    const wav = audioBufferToWav(outputBuffer);
+
+    const blob = new Blob([wav], { type: "audio/wav" });
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "vocal_stutter.wav";
+    link.click();
+
+    URL.revokeObjectURL(url);
+}
+
+</script>
+
+</body>
+</html>
